@@ -239,7 +239,7 @@
       <footer v-if="!isMapPage" class="app-footer">
         <div class="footer-left">
           <Sun :size="15" class="footer-sun" />
-          <span><strong>SolarAnalyzer</strong> — Datasee.AI Technical Assessment</span>
+          <span><strong>SolarAnalyzer</strong></span>
         </div>
         <div class="footer-right">
           <a href="http://localhost:8000/docs" target="_blank" rel="noopener noreferrer">API Docs</a>

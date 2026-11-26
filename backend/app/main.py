@@ -1,7 +1,7 @@
 """
 FastAPI Application Entry Point
 --------------------------------
-Solar Site Analyzer API — Datasee.AI Technical Assessment
+Solar Site Analyzer API
 """
 import logging
 from fastapi import FastAPI, Request

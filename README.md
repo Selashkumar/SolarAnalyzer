@@ -1,7 +1,5 @@
 # SolarAnalyzer — Geospatial Solar Site Intelligence Platform
 
-A full-stack spatial decision-support web application built for the Datasee.AI Full-Stack Developer technical assessment to evaluate, rank, and visualize potential solar panel installation sites.
-
 ---
 
 ## 1. Problem Statement

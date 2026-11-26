@@ -31,16 +31,16 @@ CSV_PATH = _DOCKER_CSV if _DOCKER_CSV.exists() else _LOCAL_CSV
 
 def create_tables():
     """Create all database tables from ORM models."""
-    print("📋 Creating database tables...")
+    print("Creating database tables...")
     Base.metadata.create_all(bind=engine)
-    print("   ✅ Tables created")
+    print("Tables created")
 
 
 def seed_parameters(db):
     """Insert default analysis weight parameters if not already present."""
     existing = db.query(AnalysisParameter).count()
     if existing > 0:
-        print("   ⚠️  Analysis parameters already exist, skipping.")
+        print("Analysis parameters already exist, skipping.")
         return
 
     defaults = [
@@ -77,18 +77,18 @@ def seed_parameters(db):
     ]
     db.add_all(defaults)
     db.commit()
-    print(f"   ✅ Inserted {len(defaults)} default analysis parameters")
+    print(f"Inserted {len(defaults)} default analysis parameters")
 
 
 def load_sites(db) -> list:
     """Load sites from CSV file into the sites table."""
     if not CSV_PATH.exists():
-        print(f"   ❌ CSV file not found: {CSV_PATH}")
+        print(f"CSV file not found: {CSV_PATH}")
         sys.exit(1)
 
     existing = db.query(Site).count()
     if existing > 0:
-        print(f"   ⚠️  {existing} sites already in database. Skipping site load.")
+        print(f"{existing} sites already in database. Skipping site load.")
         return db.query(Site).all()
 
     sites_loaded = []
@@ -113,7 +113,7 @@ def load_sites(db) -> list:
             sites_loaded.append(site)
 
     db.commit()
-    print(f"   ✅ Loaded {len(sites_loaded)} sites from CSV")
+    print(f"Loaded {len(sites_loaded)} sites from CSV")
     return sites_loaded
 
 
@@ -122,7 +122,7 @@ def calculate_initial_scores(db, sites: list):
     # Check if scores already exist
     existing_scores = db.query(AnalysisResult).count()
     if existing_scores > 0:
-        print(f"   ⚠️  {existing_scores} analysis results already exist. Skipping score calculation.")
+        print(f"{existing_scores} analysis results already exist. Skipping score calculation.")
         return
 
     calculator = SuitabilityCalculator()
@@ -160,36 +160,36 @@ def calculate_initial_scores(db, sites: list):
 
     # Print top 5
     top5 = sorted(results, key=lambda r: r.total_suitability_score, reverse=True)[:5]
-    print(f"   ✅ Calculated scores for {len(results)} sites")
-    print("\n   🏆 Top 5 Sites:")
+    print(f"Calculated scores for {len(results)} sites")
+    print("\n Top 5 Sites:")
     for i, r in enumerate(top5, 1):
         site = next(s for s in sites if s.site_id == r.site_id)
         print(f"      {i}. {site.site_name}: {r.total_suitability_score:.2f}")
 
 
 def main():
-    print("\n🌞 Solar Site Analyzer — Data Seeder")
+    print("\n Solar Site Analyzer — Data Seeder")
     print("=" * 45)
 
     create_tables()
 
     db = SessionLocal()
     try:
-        print("\n📊 Loading analysis parameters...")
+        print("\n Loading analysis parameters...")
         seed_parameters(db)
 
-        print("\n🗺️  Loading site data...")
+        print("\n  Loading site data...")
         sites = load_sites(db)
 
-        print("\n🧮 Calculating initial suitability scores...")
+        print("\n Calculating initial suitability scores...")
         calculate_initial_scores(db, sites)
 
-        print("\n✅ Database seeding complete!")
+        print("\n Database seeding complete!")
         print("   Run the backend server: uvicorn app.main:app --reload")
         print("   API docs available at: http://localhost:8000/docs\n")
 
     except Exception as e:
-        print(f"\n❌ Error during seeding: {e}")
+        print(f"\n Error during seeding: {e}")
         db.rollback()
         raise
     finally:

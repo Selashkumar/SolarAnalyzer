@@ -506,5 +506,4 @@ class SuitabilityCalculator {
 ---
 
 **Document Version:** 1.0  
-**Last Updated:** October 2025  
-**For implementation questions:** recruitment@datasee.ai
+**Last Updated:** October 2025
