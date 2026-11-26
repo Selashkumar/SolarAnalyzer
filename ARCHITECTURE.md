@@ -1,89 +1,288 @@
-# SolarAnalyzer — System Architecture
+# SolarAnalyzer — Technical Architecture Documentation
+
+This document describes the production architecture, internal module boundaries, spatial algorithms, and operational workflows of **SolarAnalyzer** (Vue 3 + FastAPI + MySQL).
 
 ---
 
-## 1. Overall System Architecture
+## 1. Complete System Architecture
 
-SolarAnalyzer is a decoupled client-server web application:
+```mermaid
+flowchart TB
+    User["User (Desktop / Mobile Browser)"] --> Proxy["Vite Dev Proxy / Nginx Reverse Proxy"]
+
+    subgraph Frontend["Vue 3 Frontend (frontend/src)"]
+        Router["Vue Router (router/index.js)"]
+        Pages["Pages: DashboardView, MapView, SitesView, AnalyzeView, SiteDetailView"]
+        SharedUI["Shared UI: SolarMap, StatCard, DatasetModal, ToastContainer, Charts"]
+        Pinia["Pinia Store (stores/sites.js)"]
+        ApiClient["Axios Service (services/api.js)"]
+        Utils["Utils: scoring.js, geospatial.js, useTheme.js"]
+        Router --> Pages
+        Pages --> SharedUI
+        Pages --> Pinia
+        SharedUI --> Utils
+        Pinia --> ApiClient
+    end
+
+    Proxy -->|"Static SPA /assets"| Frontend
+    ApiClient -->|"/api/* HTTP/JSON"| FastAPI
+
+    subgraph Backend["FastAPI Backend (backend/app)"]
+        FastAPI["FastAPI App (main.py + Global Exception Handlers)"]
+        Routers["API Routers: sites.py, analyze.py, statistics.py, export.py"]
+        Pydantic["Pydantic v2 Validation (schemas/site.py)"]
+        Scoring["Solar Scoring Engine (services/scoring.py)"]
+        SpatialVal["Upload & Coordinate Validator (_validate_and_parse_row)"]
+        Queries["Shared Query Layer (services/queries.py)"]
+        Cache["In-Memory TTL Cache (services/cache.py)"]
+        ORM["SQLAlchemy 2.0 ORM (models/site.py, database.py)"]
+
+        FastAPI --> Routers
+        Routers --> Pydantic
+        Routers --> Scoring
+        Routers --> SpatialVal
+        Routers --> Queries
+        Routers --> Cache
+        Queries --> ORM
+        Routers --> ORM
+    end
+
+    ORM -->|"PyMySQL Connection Pool"| MySQL[("MySQL 8.0+ Database\nsolar_site_analyzer")]
+```
+
+**Explanation:** Users interact with the Vue 3 SPA served by Vite (development) or Nginx (Docker). All `/api/*` requests are proxied to FastAPI (`main.py`), which validates inputs via Pydantic v2, executes business rules in `services/scoring.py` and `services/queries.py`, caches read-heavy statistics in `TTLCache`, and persists relational records to MySQL via SQLAlchemy 2.0.
+
+---
+
+## 2. Frontend Component Architecture
+
+```mermaid
+flowchart TB
+    App["App.vue (Sidebar, Top Header, Mobile Bottom Nav, Theme Toggle)"] --> RouterView["RouterView"]
+
+    subgraph Views["Route Views (frontend/src/views)"]
+        Dash["DashboardView.vue"]
+        MapV["MapView.vue"]
+        SitesV["SitesView.vue"]
+        AnalyzeV["AnalyzeView.vue"]
+        DetailV["SiteDetailView.vue"]
+    end
+
+    RouterView --> Views
+
+    subgraph Components["Reusable Components (frontend/src/components)"]
+        SolarMap["SolarMap.vue (Leaflet + Clustering + Polygon Draw)"]
+        StatCard["StatCard.vue"]
+        DatasetModal["DatasetModal.vue"]
+        Toast["ToastContainer.vue"]
+        Charts["Chart.js: DistributionChart, FactorChart, TopSitesBarChart, IrradianceAreaScatter, SiteComparisonChart"]
+    end
+
+    subgraph StateServices["State, Services & Utilities"]
+        Store["Pinia: useSitesStore (stores/sites.js)"]
+        Theme["Composable: useTheme (composables/useTheme.js)"]
+        Axios["Axios Client (services/api.js)"]
+        Geo["geospatial.js (Haversine, pointInPolygon, geodesicArea)"]
+        ScoreUtil["scoring.js (0-100 normalization, scoreColor, badgeClass)"]
+    end
+
+    Dash --> SolarMap & StatCard & DatasetModal & Charts
+    MapV --> SolarMap
+    SitesV --> Charts
+    AnalyzeV --> Charts
+    DetailV --> SolarMap
+
+    Views --> Store
+    App --> Store & Theme & Toast
+    Charts --> Theme & ScoreUtil
+    SolarMap --> Theme & Geo
+    Store --> Axios
+```
+
+**Explanation:** Views remain declarative and delegate all HTTP calls to `services/api.js` through Pinia (`useSitesStore`). `useTheme.js` synchronizes `<html data-theme>` and Chart.js palettes reactively.
+
+---
+
+## 3. Backend Architecture
 
 ```mermaid
 flowchart LR
-    User["User Browser\n(Desktop / Mobile)"] --> Vue["Vue 3 Frontend\n(Pinia + Router + Leaflet + Chart.js)"]
-    Vue -->|"/api/* HTTP/JSON"| Proxy["Vite Dev Proxy / Nginx"]
-    Proxy --> FastAPI["FastAPI Backend\n(Routers + Pydantic v2)"]
-    FastAPI --> Scoring["SuitabilityCalculator\n(backend/app/services/scoring.py)"]
-    FastAPI --> Cache["TTLCache\n(backend/app/services/cache.py)"]
-    FastAPI --> ORM["SQLAlchemy 2.0 ORM\n(queries.py + models/site.py)"]
-    ORM --> MySQL[("MySQL 8.0+\nsites, analysis_parameters, analysis_results")]
+    Entry["main.py\n(FastAPI, CORS, SQLAlchemyError & Exception Handlers)"] --> R1["routers/sites.py\nGET /api/sites\nGET /api/sites/{id}\nPOST /api/sites/upload"]
+    Entry --> R2["routers/analyze.py\nPOST /api/analyze"]
+    Entry --> R3["routers/statistics.py\nGET /api/statistics"]
+    Entry --> R4["routers/export.py\nGET /api/export"]
+
+    R1 & R2 & R3 & R4 --> Schemas["schemas/site.py\n(Pydantic v2 ConfigDict & Validators)"]
+    R1 & R2 --> Scoring["services/scoring.py\n(SuitabilityCalculator, ScoreWeights)"]
+    R1 & R3 & R4 --> Queries["services/queries.py\n(get_latest_result_subquery, get_score_category)"]
+    R1 & R2 & R3 --> Cache["services/cache.py\n(TTLCache 60s)"]
+
+    Queries & R1 & R2 --> Models["models/site.py\n(Site, AnalysisParameter, AnalysisResult)"]
+    Models --> DB["database.py\n(Engine, SessionLocal, get_db)"]
+```
+
+**Explanation:** Routers are thin HTTP adapters. Scoring rules live in `services/scoring.py`, window-function queries live in `services/queries.py`, and database sessions are injected per request via `Depends(get_db)`.
+
+---
+
+## 4. Database ER Diagram
+
+```mermaid
+erDiagram
+    SITES ||--o{ ANALYSIS_RESULTS : "has history of"
+    SITES {
+        int site_id PK "AUTO_INCREMENT"
+        varchar site_name "NOT NULL"
+        decimal latitude "DECIMAL(10,7) INDEX"
+        decimal longitude "DECIMAL(10,7) INDEX"
+        int area_sqm "NOT NULL"
+        decimal solar_irradiance_kwh "DECIMAL(4,2)"
+        decimal grid_distance_km "DECIMAL(5,2)"
+        decimal slope_degrees "DECIMAL(4,2)"
+        decimal road_distance_km "DECIMAL(5,2)"
+        int elevation_m "NOT NULL"
+        varchar land_type "INDEX"
+        varchar region "INDEX"
+        timestamp created_at
+        timestamp updated_at
+    }
+    ANALYSIS_RESULTS {
+        int result_id PK "AUTO_INCREMENT"
+        int site_id FK "ON DELETE CASCADE, INDEX"
+        decimal solar_irradiance_score "DECIMAL(5,2)"
+        decimal area_score "DECIMAL(5,2)"
+        decimal grid_distance_score "DECIMAL(5,2)"
+        decimal slope_score "DECIMAL(5,2)"
+        decimal infrastructure_score "DECIMAL(5,2)"
+        decimal total_suitability_score "DECIMAL(5,2) INDEX"
+        timestamp analysis_timestamp "INDEX"
+        json parameters_snapshot "Weights used"
+    }
+    ANALYSIS_PARAMETERS {
+        int param_id PK "AUTO_INCREMENT"
+        varchar parameter_name "UNIQUE"
+        decimal weight_value "CHECK 0 <= w <= 1"
+        text description
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+```
+
+**Explanation:** `analysis_results` retains a historical audit trail of every scoring run with its `parameters_snapshot` JSON. `get_latest_result_subquery()` selects the newest row per `site_id`.
+
+---
+
+## 5. Solar Suitability Scoring Workflow
+
+**Implemented Formula (`backend/app/services/scoring.py`):**
+
+$$\text{Total Score} = 0.35 \cdot S_{\text{solar}} + 0.25 \cdot S_{\text{area}} + 0.20 \cdot S_{\text{grid}} + 0.15 \cdot S_{\text{slope}} + 0.05 \cdot S_{\text{infra}}$$
+
+```mermaid
+flowchart LR
+    Input["Site Measurements\n(irradiance, area, grid, slope, road)"] --> Validate["Validate Finite & >= 0\n(math.isnan / isinf / < 0 -> ValueError)"]
+    Validate --> Norm["Normalize Each Factor to 0–100\nSolar: [3.0, 5.5] -> [0, 100]\nArea: [5k, 50k] -> [0, 100]\nGrid: [1, 20] km -> [100, 0]\nSlope: 0-5:100, 5-15:100-50, 15-20:50-0\nRoad: [0.5, 5] km -> [100, 0]"]
+    Norm --> Weight["Apply Weights\n(sum == 1.0 ± 0.001)"]
+    Weight --> Classify["Classify Band\n80+: Excellent | 60-79: Good\n40-59: Fair | 20-39: Poor | <20: Very Poor"]
+    Classify --> Persist["Bulk INSERT into analysis_results\n+ Invalidate api_cache"]
+    Persist --> Resp["Return AnalyzeResponse\n(sites_updated, top_site)"]
 ```
 
 ---
 
-## 2. Frontend Architecture (`frontend/src/`)
+## 6. Dataset Upload Workflow
 
-- **Application Shell (`App.vue`):** Persistent left navigation sidebar on desktop, compact top header with global site search & Light/Dark toggle, and safe-area-aware bottom navigation on mobile (`≤ 767px`).
-- **Centralized Theme (`composables/useTheme.js` + `assets/main.css`):** Light Mode (`#F4F7FC`) is the default on first load (via inline `<script>` in `index.html` to prevent FOUC). Dark Mode (`#0B1220`) is persisted in `localStorage` under `solar_theme` and drives both CSS variables and Chart.js palettes.
-- **State & API Layer (`stores/sites.js` + `services/api.js`):** Pinia centralizes site data, filters, custom weights, score deltas, and toast notifications. All HTTP communication goes through `services/api.js` (Axios).
-- **Views (`views/`):** Lazy-loaded routes via Vue Router (`DashboardView`, `MapView`, `SitesView`, `AnalyzeView`, `SiteDetailView`).
-- **Reusable Components & Utilities:**
-  - `components/SolarMap.vue`: Leaflet map with `ResizeObserver`-backed `invalidateSize()`, Satellite/Terrain/Street layers, spatial grid clustering, and native polygon drawing.
-  - `utils/scoring.js`: Shared 0–100 factor normalization, semantic color/badge mapping, and capacity estimation.
-  - `utils/geospatial.js`: Haversine distance, boundary-inclusive `pointInPolygon`, polygon validation, and spherical geodesic area (`calculateGeodesicAreaSqm`).
-
----
-
-## 3. Backend Architecture (`backend/app/`)
-
-- **Routers (`routers/`):** Thin HTTP layer handling request parsing and status codes (`sites.py`, `analyze.py`, `statistics.py`, `export.py`).
-- **Services (`services/`):**
-  - `scoring.py`: `SuitabilityCalculator` and `ScoreWeights` implementing the 5-factor normalized scoring rules and weight sum validation.
-  - `queries.py`: Shared `get_latest_result_subquery()` window-function query and `get_score_category()`.
-  - `cache.py`: Thread-safe 60-second `TTLCache` for `/api/statistics`.
-- **Models & Schemas (`models/site.py`, `schemas/site.py`):** SQLAlchemy 2.0 `DeclarativeBase` models paired with Pydantic v2 `ConfigDict` schemas.
-- **Configuration & Error Handling (`config.py`, `database.py`, `main.py`):** Environment-driven `Settings`, pooled SQLAlchemy engine with `pool_pre_ping=True`, and global `SQLAlchemyError` / `Exception` handlers.
+```mermaid
+flowchart LR
+    UI["DatasetModal.vue\n(Select .csv / .json / .geojson)"] --> Req["POST /api/sites/upload\n(multipart/form-data)"]
+    Req --> FileCheck["Check Extension & Size <= 5 MB\nDecode UTF-8"]
+    FileCheck --> Parse["Parse CSV DictReader\nor JSON / GeoJSON FeatureCollection"]
+    Parse --> RowVal["_validate_and_parse_row()\nFinite numbers, lat [-90,90],\nlon [-180,180], slope [0,90], >=0"]
+    RowVal --> Dedup["Check Duplicate Key\n(lower(name), round(lat,4), round(lon,4))"]
+    Dedup --> Insert["Insert Site + Initial AnalysisResult\ninto MySQL & Invalidate Cache"]
+    Insert --> Refresh["Pinia refreshes /api/sites\n& /api/statistics"]
+```
 
 ---
 
-## 4. Database Architecture (`database_schema.sql`)
+## 7. Polygon Analysis Workflow
 
-Three core InnoDB tables:
-1. **`sites`**: Spatial coordinates (`latitude`, `longitude`), physical measurements (`area_sqm`, `solar_irradiance_kwh`, `grid_distance_km`, `slope_degrees`, `road_distance_km`, `elevation_m`), and classification (`land_type`, `region`), indexed on `latitude`, `longitude`, `region`, `land_type`.
-2. **`analysis_parameters`**: Configurable default weights (`0.35`, `0.25`, `0.20`, `0.15`, `0.05`) with `CHECK (weight_value >= 0 AND weight_value <= 1)`.
-3. **`analysis_results`**: Historical record of every scoring run (`site_id` FK with `ON DELETE CASCADE`, 5 component scores, `total_suitability_score`, `parameters_snapshot` JSON).
-
-Because multiple recalculations are stored over time, `get_latest_result_subquery()` uses `ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY analysis_timestamp DESC, result_id DESC)` to retrieve the latest score per site without N+1 queries.
+```mermaid
+flowchart LR
+    Draw["User clicks 3+ vertices\non SolarMap.vue"] --> Valid["isValidPolygon()\n(>=3 vertices, valid coords, area > 0)"]
+    Valid --> Render["Render Leaflet L.polygon\n& compute calculateGeodesicAreaSqm()"]
+    Render --> Filter["pointInPolygon(lat, lng, vertices)\n(Ray casting + boundary segment check)"]
+    Filter --> Stats["MapView.vue computes:\nSite count, Avg Score,\nSite Land Area (ha), Est. MW, Drawn Area (ha)"]
+```
 
 ---
 
-## 5. Site Suitability Analysis Workflow
+## 8. API Request and Response Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as User (AnalyzeView)
-    participant P as Pinia Store
-    participant API as POST /api/analyze
-    participant Calc as SuitabilityCalculator
-    participant DB as MySQL (analysis_results)
+    participant C as Vue 3 (Pinia + Axios)
+    participant F as FastAPI Router
+    participant P as Pydantic v2 Schema
+    participant S as Service / Query Layer
+    participant M as MySQL 8.0
 
-    U->>P: Adjust 5 weight sliders (sum = 100%)
-    P->>P: Validate weightsValid & snapshot previousScores
-    P->>API: POST /api/analyze { weights }
-    API->>API: Pydantic model_validator checks sum == 1.0 (±0.001)
-    API->>DB: SELECT all sites
-    loop Each site
-        API->>Calc: calculate(irradiance, area, grid, slope, road)
-        Calc-->>API: Component scores + weighted total
+    C->>F: HTTP Request (/api/sites, /api/analyze, etc.)
+    F->>P: Validate Query / Body Parameters
+    alt Validation Fails
+        P-->>C: 422 Unprocessable Entity
+    else Valid Request
+        F->>S: Execute Business Logic / Cache Lookup
+        S->>M: Parameterized SQLAlchemy Query
+        M-->>S: Result Rows
+        S-->>F: Pydantic Response Model
+        F-->>C: 200 OK (JSON or CSV Stream)
     end
-    API->>DB: Bulk INSERT analysis_results + parameters_snapshot
-    API->>API: api_cache.invalidate_all()
-    API-->>P: 200 OK { sites_updated, top_site }
-    P->>P: Refresh sites & statistics, compute scoreDeltas
 ```
 
 ---
 
-## 6. Dataset Upload, Polygon Analysis & Export Workflows
+## 9. Docker Deployment Architecture
 
-- **Dataset Upload (`POST /api/sites/upload`):** Enforces extension (`.csv`, `.json`, `.geojson`) and `5 MB` size cap → parses rows/GeoJSON features → validates finite numbers, coordinate bounds (`[-90, 90]`, `[-180, 180]`), and non-negative distances → deduplicates against `(site_name, rounded_lat, rounded_lon)` → inserts `Site` + initial `AnalysisResult` → invalidates cache.
-- **Polygon Analysis (`SolarMap.vue` + `MapView.vue`):** User clicks 3+ vertices on the Leaflet canvas → `isValidPolygon()` checks bounds & non-zero area → `pointInPolygon()` filters sites (including boundary points) → `calculateGeodesicAreaSqm()` computes spherical Earth area → displays site count, average score, site land area, estimated MW capacity, and drawn polygon hectares.
-- **Export (`GET /api/export`):** Fetches latest joined site rows (optionally filtered by `min_score`), sanitizes CSV cells against spreadsheet formula injection (`_safe_csv_cell`), and streams `.csv` or `.json`.
+```mermaid
+flowchart LR
+    Client["Browser (:80)"] --> Nginx["solar_frontend\n(Nginx Alpine + Built Vue SPA)"]
+    Nginx -->|"Static Files /"| Dist["/usr/share/nginx/html"]
+    Nginx -->|"/api/* proxy_pass"| Backend["solar_backend\n(Python 3.12 + Uvicorn :8000)"]
+    Backend -->|"load_data.py + SQLAlchemy"| DB[("solar_db\nMySQL 8.0 :3306\nhealthcheck: mysqladmin ping")]
+    DB --- Vol["mysql_data Volume\n+ 01_schema.sql"]
+```
+
+---
+
+## 10. Future Enhanced Architecture (Proposed — Not Yet Implemented)
+
+```mermaid
+flowchart TB
+    Users["Users / Planners"] --> CDN["CloudFront / CDN"]
+    CDN --> Web["Vue 3 SPA"]
+    Web --> APIGW["API Gateway + JWT Auth / RBAC (Proposed)"]
+    APIGW --> FastAPI["FastAPI Cluster (ECS / K8s)"]
+    FastAPI --> Redis[("Redis Cache & Broker (Proposed)")]
+    FastAPI --> Celery["Celery Spatial Workers (Proposed)"]
+    Celery --> NASA["NASA POWER / PVGIS APIs (Proposed)"]
+    FastAPI & Celery --> PostGIS[("PostgreSQL + PostGIS (Proposed)\nGIST Spatial Indexes & MVT Tiles")]
+
+    classDef proposed stroke-dasharray: 5 5,stroke:#2563EB;
+    class APIGW,Redis,Celery,NASA,PostGIS proposed;
+```
+
+*Dashed components represent future architectural enhancements documented in `DEVELOPMENT_ROADMAP.md` and are not part of the current implementation.*
+
+---
+
+## 11. Architecture Decisions & Trade-offs
+
+| Decision | Choice | Rationale | Trade-off |
+|---|---|---|---|
+| **Backend Framework** | FastAPI | Native Pydantic v2 validation, automatic OpenAPI `/docs`, high performance | Less built-in admin UI than Django |
+| **ORM & Queries** | SQLAlchemy 2.0 + `ROW_NUMBER()` | Parameterized SQL injection safety and single-query latest-score joins | Window functions require MySQL 8.0+ |
+| **Frontend Framework** | Vue 3 + Pinia | Lightweight reactive state and clean Composition API separation | JavaScript used instead of TypeScript |
+| **Map & Spatial Math** | Leaflet + WGS84 Spherical Math | Zero-token open-source mapping and accurate geodesic polygon areas | Client-side polygon filtering suited for ≤5,000 sites |
+| **Caching** | In-process `TTLCache` | Zero external infrastructure required for single-instance deployment | Must be replaced by Redis if horizontally scaled |

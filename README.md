@@ -224,6 +224,11 @@ Datasets can be uploaded from the Dashboard **Upload Dataset** modal or `POST /a
 
 ---
 
-## 13. Known Limitations & Future Improvements
+## 13. Documentation Index
 
-See [LIMITATIONS.md](./LIMITATIONS.md) and [API_DOCUMENTATION.md](./API_DOCUMENTATION.md).
+- [Architecture Documentation](./ARCHITECTURE.md) — 10-diagram technical architecture & workflows
+- [API Documentation](./API_DOCUMENTATION.md) — Complete REST API reference & examples
+- [Database Documentation](./DATABASE_DOCUMENTATION.md) — MySQL schema, ER diagram, views & procedures
+- [Feature Documentation](./FEATURE_DOCUMENTATION.md) — End-to-end breakdown of all 13 implemented features
+- [Development Roadmap](./DEVELOPMENT_ROADMAP.md) — Short, medium, and long-term enhancements
+- [Known Limitations](./LIMITATIONS.md) — Current technical, security, and deployment limitations
