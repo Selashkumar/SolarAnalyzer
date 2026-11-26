@@ -24,7 +24,29 @@ SolarAnalyzer turns spatial site datasets into an interactive geospatial platfor
 
 ---
 
-## 3. Technology Stack
+## 3. Application Output & Screenshots
+
+### Dashboard & KPI Overview
+![SolarAnalyzer Dashboard](./docs/screenshots/01-dashboard.jpg)
+
+### Interactive Map & Spatial Filters
+![SolarAnalyzer Interactive Map](./docs/screenshots/02-interactive-map.jpg)
+
+### All Candidate Sites
+![SolarAnalyzer All Sites](./docs/screenshots/03-all-sites.jpg)
+
+### Multi-Site Comparison
+![SolarAnalyzer Multi-Site Comparison](./docs/screenshots/04-multi-site-comparison.jpg)
+
+### Custom Suitability Analysis
+![SolarAnalyzer Custom Analysis](./docs/screenshots/05-custom-analysis.jpg)
+
+### Site Details & Score Breakdown
+![SolarAnalyzer Site Details](./docs/screenshots/06-site-details.jpg)
+
+---
+
+## 4. Technology Stack
 
 | Layer | Technologies |
 |---|---|
