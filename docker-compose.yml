@@ -1,0 +1,62 @@
+version: "3.9"
+
+services:
+  # MySQL Database
+  db:
+    image: mysql:8.0
+    container_name: solar_db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-solar123}
+      MYSQL_DATABASE: ${DB_NAME:-solar_site_analyzer}
+      MYSQL_USER: ${DB_USER:-solar_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-solar123}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: solar_backend
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-solar_site_analyzer}
+      DB_USER: ${DB_USER:-solar_user}
+      DB_PASSWORD: ${DB_PASSWORD:-solar123}
+      DEBUG: "false"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./solar_sites_data.csv:/app/solar_sites_data.csv:ro
+    command: >
+      sh -c "python scripts/load_data.py && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  # Vue 3 Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: solar_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  mysql_data:
