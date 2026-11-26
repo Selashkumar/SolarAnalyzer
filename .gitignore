@@ -16,7 +16,15 @@ node_modules/
 dist/
 *.local
 
-# OS / Editor
+# Logs, archives & temporary files
+*.log
+*.tmp
+*.zip
+release/
+
+# IDE & OS
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
 __MACOSX/
